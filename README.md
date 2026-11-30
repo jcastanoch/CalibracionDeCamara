@@ -20,13 +20,17 @@ Además del ajuste, el programa diagnostica el resultado. Da el error estándar 
 | `calibracion_camara/calibracion.py` | Detección del tablero (ajedrez y ChArUco), homografías, solución cerrada, distorsión, refinamiento (P1), diagnóstico y pose de un plano. |
 | `calibracion_camara/p1_literal.py` | El problema (P1) escrito tal cual, con sus restricciones explícitas, resuelto con SLSQP (comprobación independiente). |
 | `calibracion_camara/plano.py` | Pose de un plano (la superficie de trabajo) respecto a la cámara calibrada, y paso de píxeles a milímetros sobre ese plano. |
+| `calibracion_camara/modelos_lente.py` | Tres modelos de lente (estándar, racional y ojo de pez) ajustados con OpenCV, con proyección e inversa escritas en NumPy. |
+| `calibracion_camara/validacion.py` | El examen de una calibración: error en fotos retenidas y error de longitud conocida sobre el plano de medida. |
 | `calibracion_camara/sintetico.py` | Imágenes sintéticas de un tablero con verdad conocida, para las pruebas. |
 | `scripts/generar_tablero.py` | Genera tableros de ajedrez o ChArUco en PDF a tamaño real. |
 | `scripts/extraer_fotogramas.py` | Extrae de un video los fotogramas más nítidos. |
 | `scripts/calibrar_camara.py` | Calibra a partir de una carpeta de imágenes y guarda `calibracion.json`. |
+| `scripts/comparar_modelos_lente.py` | Calibra con los tres modelos de lente y los compara (§3.8). |
+| `scripts/demo_modelos_lente.py` | Fabrica fotos sintéticas de una cámara gran angular para probar la comparación. |
 | `scripts/demo_calibracion.py` | Demostración con imágenes sintéticas: compara con la verdad, con OpenCV y con SLSQP. |
 | `tableros/` | Tableros listos para imprimir (ChArUco y ajedrez, en carta, doble carta, A4 y A3). |
-| `tests/` | 21 pruebas automáticas (`pytest`). |
+| `tests/` | 31 pruebas automáticas (`pytest`). |
 
 ---
 
@@ -164,12 +168,93 @@ camara = cargar_camara("calibracion.json")         # objeto Camara
 uv = camara.proyectar(R, t, puntos_mm)               # proyección de puntos de un plano
 ```
 
+### 3.8 Comparar modelos de lente: estándar, racional y ojo de pez
+
+El tablero solo aporta parejas de datos: dónde está cada esquina en el tablero (mm) y dónde aparece en la foto (px). Qué modelo de lente se ajusta a esas parejas lo decide el programa, así que con las mismas fotos se pueden ajustar varios modelos y compararlos. `scripts/comparar_modelos_lente.py` ajusta tres, los de OpenCV.
+
+En los tres, un punto $P=(P_1,P_2,P_3)$ en el sistema de la cámara se lleva primero a las coordenadas de una cámara ideal sin lente, $(x,y)=(P_1/P_3,\ P_2/P_3)$, con $r^2=x^2+y^2$. Luego el lente lo desplaza a $(x_d,y_d)$ y al final se pasa a píxeles: $u=f_x x_d+c_x$, $v=f_y y_d+c_y$.
+
+1. **Estándar** (Brown–Conrady, 5 coeficientes). El factor radial es un polinomio, y $p_1,p_2$ son la distorsión tangencial (lente algo inclinado respecto al sensor):
+
+$$
+x_d = x\left(1+k_1r^2+k_2r^4+k_3r^6\right) + 2p_1xy + p_2\left(r^2+2x^2\right).
+$$
+
+2. **Racional** (8 coeficientes). Igual, pero el factor radial es un cociente de polinomios, que puede seguir una distorsión fuerte hacia las orillas sin crecer sin control:
+
+$$
+\frac{1+k_1r^2+k_2r^4+k_3r^6}{1+k_4r^2+k_5r^4+k_6r^6}.
+$$
+
+3. **Ojo de pez** (Kannala–Brandt, 4 coeficientes). Usa el ángulo $\theta=\arctan r$ entre el rayo y el eje óptico en lugar de $r$, y sirve aunque los rayos lleguen cerca de 90° del eje:
+
+$$
+\theta_d=\theta\left(1+k_1\theta^2+k_2\theta^4+k_3\theta^6+k_4\theta^8\right),\qquad (x_d,y_d)=\frac{\theta_d}{r}\,(x,y).
+$$
+
+Con `--modelos ...,p1` se agrega también el modelo de (P1) de este paquete, como referencia.
+
+**Las tres notas de cada modelo.**
+
+* **RMS de calibración** (px). Se calcula con las mismas fotos con que se ajustó. Es la nota de «tarea»: más parámetros siempre la bajan, aunque no midan mejor, así que no sirve para elegir.
+* **RMS en fotos retenidas** (px). Antes de calibrar se aparta una de cada cuatro fotos (o las que se den con `--validacion`). Con la cámara ya calibrada se estima solo la pose del tablero en cada una y se mide el error. Se reporta también por zona de la imagen: centro, medio y orilla (menos de 1/3, de 1/3 a 2/3 y más de 2/3 de la media diagonal). Si crece en la orilla, el modelo extrapola mal allí.
+* **Error de longitud conocida** (mm). Una foto del tablero apoyado sobre el plano donde se va a medir (`--plano`) fija dónde está ese plano. Luego, en otras fotos con el tablero movido y girado sobre el mismo plano (`--prueba`), cada esquina se lleva a milímetros sobre el plano y se comparan las distancias entre esquinas (separadas al menos dos casillas) con las reales. Con cada error $e=L_{\mathrm{medida}}-L_{\mathrm{real}}$ se reportan el sesgo (promedio de $e$), la desviación estándar y el máximo de $|e|$. La pose del plano sale de una foto y las longitudes de otras, así que la prueba no se califica a sí misma.
+
+Además, `--longitudes medidas.csv` admite longitudes medidas aparte, con una regla o el calibrador apoyado sobre el plano. Cada fila da los píxeles de los dos extremos (se pueden leer con el puntero en Paint) y la longitud real:
+
+```text
+imagen,u1,v1,u2,v2,mm
+regla_1,412.5,300.0,498.0,310.5,50.0
+```
+
+El programa recomienda el modelo con menor error de longitud, $\sqrt{\mathrm{sesgo}^2+\mathrm{desv}^2}$, o, si no hay datos de longitud, el de menor RMS en fotos retenidas. Si dos modelos difieren en menos de 10 %, prefiere el de menos parámetros.
+
+**Qué fotos tomar.**
+
+1. *Calibración*: de 20 a 40 fotos con el tablero en toda la imagen, sobre todo en las orillas y esquinas, inclinado en varias direcciones. Son las zonas que más pesan en un lente gran angular.
+2. *Plano*: con la cámara en su posición de trabajo, una foto del tablero apoyado sobre la superficie que se va a medir (por ejemplo, encima de una capa ya impresa).
+3. *Prueba*: con la cámara en la misma posición, de 5 a 10 fotos con el tablero movido y girado sobre esa misma superficie, pasando por la zona donde se mide.
+
+**Orden** (en PowerShell, una sola línea y `py -3.12` en lugar de `python3`):
+
+```bash
+python3 scripts/comparar_modelos_lente.py "fotos/*.png" --charuco 7x5 --lado-mm 32 --marcador-mm 24 \
+        --plano plano/tablero_en_plano.png --prueba "plano/prueba_*.png" --salida comparacion/
+```
+
+En `comparacion/` quedan `comparacion.json` (todas las notas), `longitudes.csv` (cada longitud medida, con su zona), y por cada modelo `calibracion_<modelo>.json` y `plano_<modelo>.json`. Esos dos archivos se calculan otra vez con **todas** las fotos, incluidas las retenidas, que es lo que conviene usar después de elegir el modelo. Se leen con `cargar_modelo`:
+
+```python
+from calibracion_camara import cargar_modelo, PlanoReferencia
+camara = cargar_modelo("comparacion/calibracion_ojo_de_pez.json")
+plano = PlanoReferencia.cargar("comparacion/plano_ojo_de_pez.json")
+xy_mm = plano.imagen_a_plano(camara, uv_px)       # de píxeles a milímetros sobre el plano
+```
+
+**Prueba con datos sintéticos.** `scripts/demo_modelos_lente.py` simula la Hikvision DS-2CD2143G2-I de 2.8 mm reducida a 960 × 540 px. Su ficha técnica da campos de visión de 103°, 55° y 122°, que cumple un ojo de pez con $k_1=-0.09$ y $f=1615$ px a resolución completa. El programa fabrica 28 fotos de calibración, una del plano visto con 40° de inclinación, 8 de prueba y 20 «reglas» de 50 mm:
+
+```bash
+python3 scripts/demo_modelos_lente.py --salida demo_lente
+python3 scripts/comparar_modelos_lente.py "demo_lente/calibracion/*.png" --charuco 7x5 --lado-mm 32 \
+        --marcador-mm 24 --plano demo_lente/plano/tablero_en_plano.png --prueba "demo_lente/plano/prueba_*.png" \
+        --longitudes demo_lente/plano/longitudes.csv --modelos estandar,racional,ojo_de_pez,p1 --salida demo_lente/resultados
+```
+
+| Modelo | Parámetros | RMS calibración | RMS retenidas (orilla) | Sesgo longitud | Desv. longitud | Máx. \|e\| |
+|---|---|---|---|---|---|---|
+| estándar | 9 | 0.171 px | 0.204 px (0.295) | −0.30 mm | 0.30 mm | 1.45 mm |
+| racional | 12 | 0.079 px | 0.085 px (0.111) | −0.03 mm | 0.06 mm | 0.34 mm |
+| ojo de pez | 8 | 0.079 px | 0.085 px (0.110) | −0.03 mm | 0.06 mm | 0.34 mm |
+| (P1), $k_1,k_2$ | 7 | 0.476 px | 0.681 px (1.008) | −0.80 mm | 0.90 mm | 4.60 mm |
+
+Las longitudes son las de 1646 pares de esquinas, de 64 a 187 mm. El ojo de pez recupera la cámara verdadera ($f_x=576.8$ px contra 576.8; $k_1=-0.087$ contra $-0.09$) y queda recomendado: empata con el racional con menos parámetros. El estándar y, sobre todo, (P1) con dos coeficientes fallan en la orilla de la imagen. Con la cámara real, esta tabla es la que dice cuál usar.
+
 ---
 
 ## 4. Pruebas y demostración
 
 ```bash
-python3 -m pytest tests -q                 # 21 pruebas, unos 10 s
+python3 -m pytest tests -q                 # 31 pruebas, unos 15 s
 python3 scripts/demo_calibracion.py        # unos 15 s
 ```
 
@@ -366,7 +451,8 @@ El resultado es **fiable**, sin avisos, y es coherente con lo que se sabe de la 
 
 ## 8. Limitaciones
 
-* **Modelo de distorsión.** El modelo tiene solo distorsión radial con dos coeficientes, sin distorsión tangencial. Para lentes de gran angular muy marcados puede quedarse corto en las esquinas de la imagen; eso se nota en un RMS por imagen mayor en las fotos con el tablero cerca de los bordes.
+* **Modelo de distorsión.** El modelo de (P1) tiene solo distorsión radial con dos coeficientes, sin distorsión tangencial. Para lentes de gran angular muy marcados se queda corto en las esquinas de la imagen; eso se nota en un RMS por imagen mayor en las fotos con el tablero cerca de los bordes. Para esos lentes están los modelos racional y de ojo de pez de §3.8.
+* **El examen no detecta un tablero mal medido.** La prueba de longitud conocida con el mismo tablero hereda su escala: si `--lado-mm` está mal, las longitudes reales también lo están. Por eso el lado se mide con calibrador, y conviene agregar al menos una longitud medida aparte (regla o calibrador) en el CSV de `--longitudes`.
 * **Errores estándar.** Miden la incertidumbre por el ruido de detección, no los errores sistemáticos. No incluyen un tablero curvado, un `--lado-mm` mal medido ni una cámara que cambia entre fotos, que son los errores que más pesan en la práctica.
 * **Imágenes derivadas.** La calibración vale solo para las imágenes tal como se tomaron: misma resolución, mismo enfoque y mismo recorte. Si después se mide sobre imágenes escaladas o recortadas de otra forma, hay que ajustar los intrínsecos o calibrar de nuevo.
 

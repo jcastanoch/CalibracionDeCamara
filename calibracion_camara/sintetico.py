@@ -12,7 +12,8 @@ import numpy as np
 
 from .modelo_camara import Camara, exp_so3
 
-__all__ = ["rayos_camara", "imagen_tablero", "poses_aleatorias", "degradar"]
+__all__ = ["rayos_camara", "imagen_tablero", "poses_aleatorias", "degradar", "imagen_charuco",
+           "poses_cobertura", "camara_gran_angular"]
 
 
 def rayos_camara(camara: Camara, supermuestreo: int = 2) -> np.ndarray:
@@ -110,6 +111,95 @@ def poses_aleatorias(camara: Camara, M: np.ndarray, n: int, rng, distancia=(350.
         t = c - R @ centro
         uv = camara.proyectar(R, t, M)
         if (uv[:, 0].min() > margen_px and uv[:, 0].max() < camara.ancho - margen_px
+                and uv[:, 1].min() > margen_px and uv[:, 1].max() < camara.alto - margen_px):
+            poses.append((R, t))
+    return poses
+
+
+# ---------------------------------------------------------------------------
+# Lente gran angular y tablero ChArUco (para comparar modelos de lente)
+# ---------------------------------------------------------------------------
+
+def camara_gran_angular(ancho: int = 960, alto: int = 540):
+    """Cámara parecida a la Hikvision DS-2CD2143G2-I (2.8 mm), reducida a ``ancho x alto``.
+
+    Su ficha técnica da campos de visión de 103 (horizontal), 55 (vertical) y 122
+    grados (diagonal) a 2688 x 1520 px. Esos tres valores los cumple, con error
+    de 1.5 px, un lente de ojo de pez con ``r_d = f (theta - 0.09 theta^3)`` y
+    ``f = 1615 px``: el modelo de Kannala-Brandt con ``k1 = -0.09``.
+    """
+    from .modelos_lente import CamaraLente
+
+    f = 1615.0 * ancho / 2688.0
+    return CamaraLente("ojo_de_pez", f, f, (ancho - 1) / 2.0, (alto - 1) / 2.0, (-0.09, 0.0, 0.0, 0.0), ancho, alto)
+
+
+def imagen_charuco(camara, R, t, tablero, rng=None, px_por_mm: float = 8.0, supermuestreo: int = 2,
+                   desenfoque_px: float = 0.8, ruido: float = 2.0, z: float = 0.0) -> np.ndarray:
+    """Imagen (BGR, uint8) de un tablero ChArUco (:class:`TableroCharuco`) con la pose ``(R, t)``.
+
+    El origen del tablero es su esquina superior izquierda, como en OpenCV; ``z``
+    desplaza el tablero sobre su normal (por ejemplo, para ponerlo encima de una capa).
+    """
+    import cv2
+
+    rng = rng or np.random.default_rng(0)
+    w = int(tablero.casillas_x * tablero.lado_mm * px_por_mm)
+    h = int(tablero.casillas_y * tablero.lado_mm * px_por_mm)
+    tex = tablero.tablero_cv().generateImage((w, h), marginSize=0, borderBits=1).astype(np.float32)
+    rayos = rayos_camara(camara, supermuestreo)
+    X, Y, ok = _corte_plano(rayos, np.asarray(R, float), np.asarray(t, float), z)
+    ok &= np.all(np.isfinite(rayos), axis=-1)
+    X, Y = np.nan_to_num(X, nan=-1e6), np.nan_to_num(Y, nan=-1e6)
+    mx, my = (X * px_por_mm).astype(np.float32), (Y * px_por_mm).astype(np.float32)
+    img = cv2.remap(tex, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=235.0)
+    m = 0.6 * tablero.lado_mm
+    fuera = ~ok | (X < -m) | (Y < -m) | (X > tablero.casillas_x * tablero.lado_mm + m) | \
+        (Y > tablero.casillas_y * tablero.lado_mm + m)
+    img[fuera] = 120.0
+    img = cv2.resize(img, (camara.ancho, camara.alto), interpolation=cv2.INTER_AREA)
+    return cv2.cvtColor(degradar(img, rng, desenfoque_px, ruido), cv2.COLOR_GRAY2BGR)
+
+
+def poses_cobertura(camara, M: np.ndarray, n: int, rng, distancia=(250.0, 450.0),
+                    inclinacion_max_grados: float = 45.0, margen_px: float = 8.0):
+    """``n`` poses de un tablero repartidas por toda la imagen, incluidas las orillas y esquinas.
+
+    Cada pose apunta el centro del tablero a una celda de una rejilla de 4 x 3
+    sobre la imagen (recorrida en orden aleatorio), con una inclinación al azar.
+    Se exige que todas las esquinas queden dentro de la imagen.
+    """
+    centro = np.r_[M.mean(axis=0), 0.0]
+    inc = np.radians(inclinacion_max_grados)
+    celdas = [((i + 0.5) / 4.0, (j + 0.5) / 3.0) for i in range(4) for j in range(3)]
+    poses, intentos = [], 0
+    while len(poses) < n:
+        intentos += 1
+        if intentos > 50000:
+            raise RuntimeError("no se encontraron suficientes poses con el tablero dentro de la imagen")
+        cu, cv_ = celdas[len(poses) % len(celdas)]
+        u = (cu + rng.uniform(-0.12, 0.12)) * camara.ancho
+        v = (cv_ + rng.uniform(-0.15, 0.15)) * camara.alto
+        xy = camara.pixeles_a_normalizadas(np.array([[u, v]]))[0]
+        if not np.all(np.isfinite(xy)):
+            continue
+        d = np.r_[xy, 1.0]
+        d /= np.linalg.norm(d)
+        c = d * rng.uniform(*distancia)
+        # el tablero mira hacia la cámara y luego se inclina al azar
+        z = -d
+        x = np.cross([0.0, 1.0, 0.0], z)
+        x /= np.linalg.norm(x)
+        # ejes del tablero: X hacia la derecha y Y hacia abajo en la imagen; su Z se aleja de la cámara
+        R0 = np.column_stack([x, -np.cross(z, x), -z])
+        w = np.r_[rng.uniform(-inc, inc, 2), rng.uniform(-0.5, 0.5)]
+        R = R0 @ exp_so3(w)
+        t = c - R @ centro
+        P = np.c_[M, np.zeros(len(M))] @ R.T + t
+        if np.any(P[:, 2] <= 1.0):
+            continue
+        uv = camara.proyectar(R, t, M)
+        if (np.all(np.isfinite(uv)) and uv[:, 0].min() > margen_px and uv[:, 0].max() < camara.ancho - margen_px
                 and uv[:, 1].min() > margen_px and uv[:, 1].max() < camara.alto - margen_px):
             poses.append((R, t))
     return poses
