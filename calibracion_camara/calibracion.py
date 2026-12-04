@@ -230,22 +230,10 @@ def _es_esquina_limpia(gris: np.ndarray, p: np.ndarray, lado_px: float) -> bool:
     return True
 
 
-def detectar_charuco(imagen: np.ndarray, tablero: TableroCharuco, min_esquinas: int = 8):
-    """Detecta las esquinas visibles de un tablero ChArUco.
-
-    Devuelve ``(M, m)``: las coordenadas en el tablero (mm) y en la imagen (px)
-    de las esquinas encontradas, o ``None`` si hay menos de ``min_esquinas`` o si
-    están casi alineadas (con puntos alineados la homografía no queda determinada).
-    Prueba la imagen tal cual, con el contraste igualado por zonas y ampliada al
-    doble, y se queda con la versión que da más esquinas.
-    """
+def _charuco_crudo(gris: np.ndarray, tablero: TableroCharuco, min_esquinas: int):
+    """Esquinas ChArUco de ``gris`` (ids, px), con la mejor de varias versiones de la imagen, o None."""
     import cv2
 
-    from ._imagen import a_gris
-
-    gris = a_gris(imagen)
-    if gris.dtype != np.uint8:
-        gris = cv2.normalize(gris, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
     tab = tablero.tablero_cv()
     # minMarkers = 1: una esquina se acepta con un solo marcador vecino visible (con 2,
     # el valor por defecto, se pierden casi todas las esquinas junto a una mano o a la
@@ -269,6 +257,53 @@ def detectar_charuco(imagen: np.ndarray, tablero: TableroCharuco, min_esquinas: 
         if mejor is None or len(ids) > len(mejor[0]):
             m = (esq.reshape(-1, 2).astype(float) - (escala - 1.0) / 2.0) / escala
             mejor = (ids.ravel().astype(int), m)
+    return mejor
+
+
+def detectar_charuco(imagen: np.ndarray, tablero: TableroCharuco, min_esquinas: int = 8,
+                     espejo: bool | str = "auto", info: dict | None = None):
+    """Detecta las esquinas visibles de un tablero ChArUco.
+
+    Devuelve ``(M, m)``: las coordenadas en el tablero (mm) y en la imagen (px)
+    de las esquinas encontradas, o ``None`` si hay menos de ``min_esquinas`` o si
+    están casi alineadas (con puntos alineados la homografía no queda determinada).
+    Prueba la imagen tal cual, con el contraste igualado por zonas y ampliada al
+    doble, y se queda con la versión que da más esquinas.
+
+    **Imagen en espejo.** Si la cámara entrega la imagen reflejada (la opción
+    «espejo» de las cámaras IP) o el tablero se imprimió reflejado, los marcadores
+    ArUco se leen al revés y casi no se detectan. Con ``espejo="auto"`` se prueba
+    también la imagen reflejada de izquierda a derecha y se usa la que dé más
+    esquinas; con ``True`` solo la reflejada y con ``False`` solo la original. Las
+    esquinas se devuelven siempre en píxeles de la imagen original, y las
+    coordenadas del tablero se reflejan (``X -> casillas_x * lado - X``): una cámara
+    que refleja la imagen equivale a una cámara normal que mira el mundo
+    reflejado, en el que el tablero está reflejado. Las distancias sobre el plano no
+    cambian con la reflexión, así que las medidas en milímetros siguen siendo
+    correctas. Si se pasa un diccionario ``info``, se guarda en ``info["espejo"]``
+    si se usó la imagen reflejada.
+    """
+    import cv2
+
+    from ._imagen import a_gris
+
+    gris = a_gris(imagen)
+    if gris.dtype != np.uint8:
+        gris = cv2.normalize(gris, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+    h, w = gris.shape
+    total = (tablero.casillas_x - 1) * (tablero.casillas_y - 1)
+    mejor, reflejada = None, False
+    if espejo is not True:
+        mejor = _charuco_crudo(gris, tablero, min_esquinas)
+    if espejo is True or (espejo == "auto" and (mejor is None or len(mejor[0]) < 0.75 * total)):
+        r = _charuco_crudo(np.ascontiguousarray(gris[:, ::-1]), tablero, min_esquinas)
+        if r is not None and (mejor is None or len(r[0]) > len(mejor[0])):
+            ids, m = r
+            m = m.copy()
+            m[:, 0] = (w - 1) - m[:, 0]          # centro del píxel j en j: j -> w - 1 - j
+            mejor, reflejada = (ids, m), True
+    if info is not None:
+        info["espejo"] = reflejada
     if mejor is None:
         return None
     ids, m = mejor
@@ -281,7 +316,9 @@ def detectar_charuco(imagen: np.ndarray, tablero: TableroCharuco, min_esquinas: 
         ids, m = ids[limpia], m[limpia]
     if len(ids) < min_esquinas:
         return None
-    M = tablero.puntos()[ids]
+    M = tablero.puntos()[ids].copy()
+    if reflejada:
+        M[:, 0] = tablero.casillas_x * tablero.lado_mm - M[:, 0]
     sv = np.linalg.svd(M - M.mean(axis=0), compute_uv=False)
     if sv[1] < 0.15 * sv[0]:
         return None

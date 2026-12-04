@@ -73,3 +73,20 @@ def test_calibra_con_tableros_tapados():
     assert abs(res.camara.alpha - CAM.alpha) / CAM.alpha < 0.02
     assert abs(res.camara.u0 - CAM.u0) < 10 and abs(res.camara.v0 - CAM.v0) < 10
     assert res.patron["tipo"] == "charuco"
+
+
+def test_imagen_en_espejo():
+    """Una cámara que refleja la imagen: se detecta el espejo y la calibración sigue siendo buena."""
+    rng = np.random.default_rng(11)
+    poses = poses_aleatorias(CAM, TAB.puntos(), 12, rng, distancia=(420.0, 650.0))
+    imgs = [np.ascontiguousarray(render(R, t, tapar=False, rng=rng)[:, ::-1]) for R, t in poses]
+    info = {}
+    d = detectar_charuco(imgs[0], TAB, info=info)
+    assert d is not None and info["espejo"] is True
+    assert detectar_charuco(imgs[0], TAB, espejo=False) is None or len(detectar_charuco(imgs[0], TAB, espejo=False)[0]) < len(d[0])
+    res, idx = calibrar_imagenes(imgs, None, None, charuco=TAB, estimar_gamma=False)
+    assert len(idx) >= 10
+    assert res.rms < 0.5
+    assert abs(res.camara.alpha - CAM.alpha) / CAM.alpha < 0.02
+    # el punto principal de la imagen reflejada es el reflejo del verdadero
+    assert abs(res.camara.u0 - (CAM.ancho - 1 - CAM.u0)) < 10 and abs(res.camara.v0 - CAM.v0) < 10

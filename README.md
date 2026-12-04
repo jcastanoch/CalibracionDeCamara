@@ -26,11 +26,12 @@ Además del ajuste, el programa diagnostica el resultado. Da el error estándar 
 | `scripts/generar_tablero.py` | Genera tableros de ajedrez o ChArUco en PDF a tamaño real. |
 | `scripts/extraer_fotogramas.py` | Extrae de un video los fotogramas más nítidos. |
 | `scripts/calibrar_camara.py` | Calibra a partir de una carpeta de imágenes y guarda `calibracion.json`. |
+| `scripts/calibrar_video.py` | Todo en uno: del video del tablero a la comparación de los modelos de lente con validación cruzada (§3.9). |
 | `scripts/comparar_modelos_lente.py` | Calibra con los tres modelos de lente y los compara (§3.8). |
 | `scripts/demo_modelos_lente.py` | Fabrica fotos sintéticas de una cámara gran angular para probar la comparación. |
 | `scripts/demo_calibracion.py` | Demostración con imágenes sintéticas: compara con la verdad, con OpenCV y con SLSQP. |
 | `tableros/` | Tableros listos para imprimir (ChArUco y ajedrez, en carta, doble carta, A4 y A3). |
-| `tests/` | 31 pruebas automáticas (`pytest`). |
+| `tests/` | 33 pruebas automáticas (`pytest`). |
 
 ---
 
@@ -249,12 +250,51 @@ python3 scripts/comparar_modelos_lente.py "demo_lente/calibracion/*.png" --charu
 
 Las longitudes son las de 1646 pares de esquinas, de 64 a 187 mm. El ojo de pez recupera la cámara verdadera ($f_x=576.8$ px contra 576.8; $k_1=-0.087$ contra $-0.09$) y queda recomendado: empata con el racional con menos parámetros. El estándar y, sobre todo, (P1) con dos coeficientes fallan en la orilla de la imagen. Con la cámara real, esta tabla es la que dice cuál usar.
 
+### 3.9 Todo en uno desde el video: `scripts/calibrar_video.py`
+
+Una sola orden hace todo el camino, desde el video del tablero hasta la tabla que dice qué modelo de lente usar:
+
+```bash
+python3 scripts/calibrar_video.py videosCalibracion/videoCalibracion3.mp4 --lado-mm 32 --marcador-mm 24 --salida resultados_video3
+```
+
+(En PowerShell, `py -3.12` en lugar de `python3`.) El tablero por defecto es el ChArUco de 7 × 5 casillas; `--lado-mm` y `--marcador-mm` se miden con calibrador en el tablero impreso. Se pueden dar varios videos, siempre que tengan el mismo tamaño de imagen, o una carpeta de fotos ya extraídas.
+
+**Qué hace.**
+
+1. **Fotogramas.** Revisa uno de cada `--paso` fotogramas (5 por defecto), busca el tablero y mide la nitidez en la zona del tablero. Descarta los movidos (nitidez menor que la mitad de la mediana) y elige hasta `--max-fotos` (40) de forma voraz: primero los de más esquinas y más nítidos, y solo si la vista se separa de todas las ya elegidas al menos `--separacion` (4 %) de la diagonal de la imagen. Así no quedan fotogramas casi repetidos, que no aportan información y harían parecer el examen más fácil de lo que es. Se guardan en `fotogramas/`.
+2. **Detección.** Vuelve a leer `fotogramas/` y detecta el tablero; en `esquinas/` deja cada foto con las esquinas dibujadas, para revisarlas a ojo. Informa cuántas esquinas cayeron en el centro, en el medio y en la orilla de la imagen, y qué fracción de una malla de 8 × 6 celdas cubren.
+3. **Validación cruzada en $K$ grupos** (`--grupos`, 5 por defecto). Las fotos se reparten de forma intercalada en $K$ grupos $G_1,\dots,G_K$. Para cada $k$ se calibra con las fotos fuera de $G_k$; con esa cámara fija, en cada foto de $G_k$ se estima solo la pose del tablero (6 incógnitas) y se miden los residuos $e_{ij}=\hat m_{ij}-m_{ij}$ de sus esquinas. Cada foto se examina una sola vez, y siempre con una cámara que no la vio. El error de validación es
+
+$$
+\mathrm{RMS}_{\mathrm{VC}}=\sqrt{\frac{1}{N}\sum_{k=1}^{K}\sum_{i\in G_k}\sum_{j}\lVert e_{ij}\rVert^2},
+$$
+
+con $N$ el total de esquinas examinadas.
+4. **Modelos.** Lo anterior para cada modelo de `--modelos` (por defecto estándar, racional, ojo de pez y (P1)), más una calibración con todas las fotos, que es la que se guarda en `calibracion_<modelo>.json`.
+
+**Qué reporta de cada modelo** (en pantalla y en `informe.txt`; todo también en `resumen.json`):
+
+* RMS de calibración con todas las fotos («tarea»; no sirve para elegir).
+* $\mathrm{RMS}_{\mathrm{VC}}$, su mediana, percentil 95 y máximo; el RMS de cada grupo con su media y desviación; el RMS por zona (centro, medio, orilla) y en diez anillos según la distancia al centro, con el **sesgo radial** medio (componente del residuo hacia afuera). Un sesgo radial que crece hacia la orilla es la firma de un modelo de distorsión que no alcanza.
+* Los parámetros con todas las fotos y su media ± desviación entre los $K$ grupos. Una desviación grande (por ejemplo, $k_4$ del racional) indica parámetros mal determinados: el modelo tiene más libertad de la que los datos fijan.
+* **Estabilidad del mapa de la lente.** Para una malla de píxeles se comparan los rayos que asignan la cámara de cada grupo y la de todas las fotos, después de ajustar la mejor homografía entre ambos (un cambio de $f_x,f_y,c_x,c_y$ o una rotación pequeña es una homografía, y la pose lo absorbe). Lo que queda, en px, es cuánto cambia la *forma* de la lente al cambiar las fotos; se separa entre celdas con esquinas y sin ellas (extrapolación).
+* Campos de visión horizontal, vertical y diagonal, y la fracción de la imagen donde el modelo no se puede invertir (la distorsión «se dobla»): allí ese modelo no sirve para medir.
+
+**Cómo elige.** El que tenga menor $\mathrm{RMS}_{\mathrm{VC}}$ es el mejor. Para cada otro modelo se calcula, foto por foto, la diferencia $d_i=\mathrm{RMS}_i^2(\text{otro})-\mathrm{RMS}_i^2(\text{mejor})$; si la media $\bar d$ no supera dos errores estándar, $2 s_d/\sqrt{n}$, los dos modelos no se distinguen con estos datos. Entre los que no se distinguen del mejor, se recomienda el de menos parámetros.
+
+**Archivos.** `informe.txt`, `resumen.json`, `validacion_por_foto.csv` (RMS de cada foto examinada, por modelo y grupo), `parametros_por_grupo.csv`, `residuos_apartadas.csv` (cada residuo con su píxel y zona), `calibracion_<modelo>.json`, y, si está instalado matplotlib, `error_vs_distancia.png`, `residuos_en_imagen.png` y `cobertura.png`.
+
+**Imagen en espejo.** Si la cámara entrega la imagen reflejada de izquierda a derecha (opción «espejo» de las cámaras IP), los marcadores ArUco se leen al revés y casi no se detectan. La detección ChArUco prueba también la imagen reflejada y usa la que dé más esquinas, y en ese caso refleja las coordenadas del tablero ($X\mapsto C\,\ell - X$): una cámara que refleja la imagen equivale a una cámara normal que mira el mundo reflejado. La calibración vale entonces para imágenes con el mismo espejo, y las distancias sobre el plano no cambian. El informe avisa cuando esto ocurre.
+
+Este script no mide longitudes en milímetros sobre la cama; para eso está `comparar_modelos_lente.py` con `--plano` y `--prueba` (§3.8).
+
 ---
 
 ## 4. Pruebas y demostración
 
 ```bash
-python3 -m pytest tests -q                 # 31 pruebas, unos 15 s
+python3 -m pytest tests -q                 # 33 pruebas, unos 90 s
 python3 scripts/demo_calibracion.py        # unos 15 s
 ```
 

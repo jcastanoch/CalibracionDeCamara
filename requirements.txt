@@ -4,5 +4,5 @@ opencv-python-headless>=4.7     # 4.7 o posterior para el detector ChArUco
 
 # Opcionales
 scipy>=1.10        # solo para calibracion_camara/p1_literal.py (comprobación de (P1) con SLSQP)
-matplotlib>=3.7    # solo para generar los tableros en PDF (scripts/generar_tablero.py)
+matplotlib>=3.7    # para los tableros en PDF (scripts/generar_tablero.py) y las gráficas de scripts/calibrar_video.py
 pytest>=7          # solo para las pruebas
