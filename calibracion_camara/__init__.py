@@ -9,6 +9,7 @@ Módulos:
 * :mod:`.calibracion`: el ajuste de la cámara y la pose del tablero con la cámara fija.
 * :mod:`.validacion`: validación cruzada y error de longitud conocida sobre el plano.
 * :mod:`.plano`: el plano de trabajo y el paso de píxeles a milímetros.
+* :mod:`.rectificacion`: quitar el efecto de ojo de pez (imagen de una cámara ideal).
 * :mod:`.graficas`: gráficas del informe (matplotlib).
 """
 
@@ -19,7 +20,7 @@ from .plano import PlanoTrabajo
 from .fotogramas import Foto, extraer_fotogramas, detectar_en_fotos
 from .validacion import validacion_cruzada
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 __all__ = [
     "CamaraOjoDePez", "cargar_camara",

@@ -17,11 +17,13 @@ CalibracionDeCamara/
 │   ├── calibracion.py         ajuste de la cámara y pose del tablero con la cámara fija
 │   ├── validacion.py          validación cruzada y error de longitudes sobre el plano
 │   ├── plano.py               plano de trabajo y paso de píxeles a milímetros
+│   ├── rectificacion.py       quitar el efecto de ojo de pez (imagen de una cámara ideal)
 │   └── graficas.py            gráficas del informe (matplotlib)
 ├── scripts/
 │   ├── generar_tablero.py     1. tablero ChArUco en PDF a tamaño real
 │   ├── calibrar.py            2. video → calibración + validación cruzada + informe
-│   └── plano_trabajo.py       3. foto del tablero sobre la cama → plano de trabajo en mm
+│   ├── plano_trabajo.py       3. foto del tablero sobre la cama → plano de trabajo en mm
+│   └── rectificar.py          foto o video → imagen sin ojo de pez + prueba de rectitud
 ├── tableros/                  tableros listos para imprimir
 ├── tests/                     pruebas automáticas con fotos sintéticas (pytest)
 ├── pyproject.toml, requirements.txt
@@ -108,7 +110,21 @@ py -3.12 scripts/plano_trabajo.py resultados/calibracion.json plano/tablero_en_c
 
 Da la distancia de la cámara al plano, la inclinación del eje óptico, los milímetros por píxel en el centro y, con `--prueba`, el error al medir distancias conocidas entre esquinas del tablero. `--altura-mm` desplaza el plano hacia la cámara (por ejemplo, a la altura de una capa). `--longitudes medidas.csv` compara además objetos medidos a mano (columnas `imagen,u1,v1,u2,v2,mm`).
 
-### 3.5 Usarlo desde Python
+### 3.5 Rectificar: quitar el efecto de ojo de pez
+
+```powershell
+py -3.12 scripts/rectificar.py resultados/calibracion.json resultados/fotogramas --salida rectificadas
+```
+
+(En lugar de la carpeta puede ir una foto o un video; con un video se escribe el video rectificado.) La imagen **rectificada** es la que habría tomado una cámara ideal sin distorsión, con el mismo centro óptico y la misma orientación: las rectas del mundo salen rectas. Para cada píxel de la imagen nueva se calcula su rayo con la cámara ideal, ese rayo se proyecta con la cámara de ojo de pez calibrada y se toma el color de la foto original en ese punto.
+
+Una cámara ideal no ve rayos de 90° o más y cerca de ese ángulo estira la imagen, así que hay que elegir: `--balance 0` (por defecto) recorta las esquinas y no deja zonas negras; `--balance 1` conserva todo lo que vio la cámara, con zonas negras y el centro más pequeño. Los píxeles de la imagen rectificada son cuadrados.
+
+**Prueba de rectitud.** Es la demostración de que la calibración es buena. Las esquinas de una fila (o columna) del tablero están sobre una recta del mundo. En cada foto con tablero se ajusta una recta a cada fila y columna y se mide cuánto se apartan de ella las esquinas, en la foto original y en la rectificada (donde el tablero se vuelve a detectar). En `rectificadas/comparacion/` se ven lado a lado: en verde las esquinas unidas en orden, en rojo la recta de la primera a la última. Con los fotogramas de la Hikvision, el desvío baja de 0.49 px (mediana; hasta 1.04 px) en la original a **0.18 px** (hasta 0.29 px) en la rectificada, que es el tamaño del error de detección de las esquinas.
+
+**Para medir no hace falta rectificar:** `PlanoTrabajo.imagen_a_plano` ya usa el modelo exacto sobre la foto original, y rectificar antes solo agrega una interpolación.
+
+### 3.6 Usarlo desde Python
 
 ```python
 import cv2
@@ -228,7 +244,7 @@ El sesgo radial es nulo en todos los anillos (menos de 0.03 px), así que el mod
 py -3.12 -m pytest
 ```
 
-Las 24 pruebas usan fotos sintéticas de una cámara parecida a la Hikvision (con píxeles no cuadrados, distorsión, ruido, la boquilla tapando parte del tablero y la imagen en espejo) y comprueban que: la proyección coincide con `cv2.fisheye.projectPoints`; la inversa vuelve al mismo píxel; la detección encuentra las esquinas, descarta las tapadas a medias y resuelve el espejo; la calibración recupera la cámara verdadera y rechaza una foto mala; la validación cruzada da un error del orden del ruido; y los tres scripts funcionan de punta a punta, incluida la medida de longitudes sobre un plano inclinado.
+Las 29 pruebas usan fotos sintéticas de una cámara parecida a la Hikvision (con píxeles no cuadrados, distorsión, ruido, la boquilla tapando parte del tablero y la imagen en espejo) y comprueban que: la proyección coincide con `cv2.fisheye.projectPoints`; la inversa vuelve al mismo píxel; la detección encuentra las esquinas, descarta las tapadas a medias y resuelve el espejo; la calibración recupera la cámara verdadera y rechaza una foto mala; la validación cruzada da un error del orden del ruido; la rectificación deja rectas las filas del tablero; y los scripts funcionan de punta a punta, incluida la medida de longitudes sobre un plano inclinado.
 
 ---
 
@@ -243,5 +259,6 @@ Las 24 pruebas usan fotos sintéticas de una cámara parecida a la Hikvision (co
 
 ## 10. Versiones
 
+* **2.1.0**: rectificación (`scripts/rectificar.py`) con prueba de rectitud.
 * **2.0.0**: proyecto reorganizado con solo el modelo de ojo de pez y el tablero ChArUco, un script para cada paso y pruebas nuevas.
 * La versión anterior, con el tablero de ajedrez, los modelos estándar, racional y (P1), y la comparación entre modelos, está completa en la rama [`respaldo-cuatro-modelos`](https://github.com/jcastanoch/CalibracionDeCamara/tree/respaldo-cuatro-modelos).

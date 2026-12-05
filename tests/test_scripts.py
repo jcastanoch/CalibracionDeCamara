@@ -82,3 +82,11 @@ def test_generar_tablero(tmp_path):
     correr("generar_tablero.py", "--tablero", "7x5", "--lado-mm", "32", "--marcador-mm", "24",
            "--pagina", "carta", "--salida", pdf)
     assert pdf.read_bytes()[:4] == b"%PDF"
+
+
+def test_rectificar(calibrado, tmp_path):
+    salida, _ = calibrado
+    texto = correr("rectificar.py", salida / "calibracion.json", salida / "fotogramas", "--salida", tmp_path)
+    assert "Prueba de rectitud" in texto
+    r = json.loads((tmp_path / "rectitud.json").read_text(encoding="utf-8"))
+    assert r["mediana_rectificada_px"] < 0.3 and os.listdir(tmp_path / "comparacion")

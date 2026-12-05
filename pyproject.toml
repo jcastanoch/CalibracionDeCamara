@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "calibracion_camara"
-version = "2.0.0"
+version = "2.1.0"
 description = "Calibración de una cámara de ojo de pez (Kannala–Brandt) con un tablero ChArUco, validación cruzada y medida en milímetros sobre un plano"
 readme = "README.md"
 license = { file = "LICENSE" }
