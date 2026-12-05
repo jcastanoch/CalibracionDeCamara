@@ -1,15 +1,20 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+*.egg-info/
+build/
+dist/
 .venv/
 venv/
-# datos y resultados locales
+
+# datos y resultados locales (no se suben)
 fotos*/
-revision/
-descartadas/
 videos*/
+resultados*/
+plano/
 *.mp4
 *.avi
 *.mov
+*.mkv
 calibracion.json
 plano.json

@@ -1,21 +1,31 @@
-"""Calibración de una cámara por el método de Zhang, planteada como problema de optimización (P1).
+"""Calibración de una cámara con lente de ojo de pez (Kannala–Brandt) con un tablero ChArUco.
 
 Módulos:
 
-* :mod:`calibracion_camara.modelo_camara` -- modelo de cámara (intrínsecos con sesgo, distorsión radial) y rotaciones.
-* :mod:`calibracion_camara.optimizacion`  -- Levenberg-Marquardt con retracción en SO(3), cotas y factibilidad.
-* :mod:`calibracion_camara.calibracion`   -- detección del tablero (ajedrez o ChArUco) y calibración de Zhang.
-* :mod:`calibracion_camara.p1_literal`    -- (P1) escrito tal cual y resuelto con SLSQP, como comprobación.
-* :mod:`calibracion_camara.plano`         -- pose de un plano respecto a la cámara calibrada.
-* :mod:`calibracion_camara.modelos_lente` -- modelos de lente estándar, racional y ojo de pez (OpenCV).
-* :mod:`calibracion_camara.validacion`    -- examen de una calibración: fotos retenidas y longitud conocida.
-* :mod:`calibracion_camara.sintetico`     -- imágenes sintéticas de un tablero con verdad conocida.
+* :mod:`.camara`: el modelo de la cámara (proyección, inversa, campos de visión, archivo).
+* :mod:`.tablero`: el tablero ChArUco, la detección de sus esquinas (con la boquilla
+  tapando parte y con imágenes en espejo) y el PDF para imprimirlo.
+* :mod:`.fotogramas`: elección de fotogramas de un video y detección en una carpeta.
+* :mod:`.calibracion`: el ajuste de la cámara y la pose del tablero con la cámara fija.
+* :mod:`.validacion`: validación cruzada y error de longitud conocida sobre el plano.
+* :mod:`.plano`: el plano de trabajo y el paso de píxeles a milímetros.
+* :mod:`.graficas`: gráficas del informe (matplotlib).
 """
 
-from .modelo_camara import Camara
-from .calibracion import (calibrar, calibrar_imagenes, estimar_pose, puntos_tablero, detectar_esquinas,
-                          detectar_charuco, TableroCharuco, cargar_camara, Cotas)
-from .plano import PlanoReferencia
-from .modelos_lente import CamaraLente, calibrar_modelo, estimar_pose_modelo, cargar_modelo, MODELOS
+from .camara import CamaraOjoDePez, cargar_camara
+from .tablero import TableroCharuco, Deteccion, detectar
+from .calibracion import Calibracion, calibrar, estimar_pose
+from .plano import PlanoTrabajo
+from .fotogramas import Foto, extraer_fotogramas, detectar_en_fotos
+from .validacion import validacion_cruzada
 
-__version__ = "1.1.0"
+__version__ = "2.0.0"
+
+__all__ = [
+    "CamaraOjoDePez", "cargar_camara",
+    "TableroCharuco", "Deteccion", "detectar",
+    "Calibracion", "calibrar", "estimar_pose",
+    "PlanoTrabajo",
+    "Foto", "extraer_fotogramas", "detectar_en_fotos",
+    "validacion_cruzada",
+]
